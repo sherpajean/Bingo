@@ -1,74 +1,69 @@
 // Écran du joueur : se connecte à la salle de l'animateur et affiche sa carte.
 import { $, esc, MODES, randomId, store, toast } from './common.js';
-import { PEER_PREFIX } from '../config.js';
+import { openRelay, roomTopic } from './relay.js';
 
 let code = '', pid = '', name = '';
-let peer = null, conn = null, connected = false, dialTimer = null, misses = 0, everConnected = false, stopped = false;
+let relay = null, relayOk = false, stopped = false, gotState = false, joinedAt = 0, lastPing = 0;
 let lastSeen = 0, last = null, gridKey = '', localMarked = null, markRound = null, wakeLock = null;
 
 function show(part) { for (const id of ['pJoin', 'pMsg', 'pCard']) $(id).hidden = id !== part; }
 function msg(t, p) { show('pMsg'); $('pMsgT').textContent = t; $('pMsgP').textContent = p; }
 const setConn = t => { $('pConn').textContent = t; };
+const send = o => relay?.send(roomTopic(code) + '/up', { ...o, pid });
 
-function send(o) { if (conn && connected) { try { conn.send(o); } catch { } } }
-
-function dial() {
-  clearTimeout(dialTimer);
-  if (stopped || !peer || peer.destroyed || peer.disconnected) return;
-  const c = peer.connect(PEER_PREFIX + code, { reliable: true });
-  conn = c;
-  c.on('open', () => {
-    if (conn !== c) return;
-    connected = true; everConnected = true; misses = 0; lastSeen = Date.now(); setConn('');
-    send({ t: 'join', pid, name });
-    if (localMarked && last && last.status === 'playing') send({ t: 'mark', marked: [...localMarked] });
-  });
-  c.on('data', onData);
-  c.on('close', () => {
-    if (conn !== c) return;
-    connected = false;
-    if (stopped) return;
-    setConn('Connexion avec l’animateur perdue. Reconnexion…');
-    dialTimer = setTimeout(dial, 3000);
-  });
-  c.on('error', () => { });
+function join() {
+  joinedAt = Date.now(); lastPing = Date.now();
+  send({ t: 'join', name });
+  if (localMarked && last && last.status === 'playing') send({ t: 'mark', marked: [...localMarked] });
 }
 
 function connect() {
-  if (typeof Peer === 'undefined') { msg('Connexion impossible', 'Le relais n’a pas pu se charger. Vérifiez votre connexion Internet et rechargez la page.'); return; }
+  if (typeof mqtt === 'undefined') { msg('Connexion impossible', 'Le relais n’a pas pu se charger. Vérifiez votre connexion Internet et rechargez la page.'); return; }
   if (!last) msg('Connexion…', 'On rejoint la salle ' + code + '.');
-  peer = new Peer({ debug: 1 });
-  peer.on('open', dial);
-  peer.on('disconnected', () => { setTimeout(() => { if (!peer.destroyed) peer.reconnect(); }, 2000); });
-  peer.on('error', e => {
-    if (e.type === 'peer-unavailable') {
-      misses++;
-      if (!everConnected && misses >= 3) msg('Salle introuvable', 'Vérifiez le code « ' + code + ' » avec l’animateur. Si la salle est la bonne, son écran est peut-être fermé : on réessaie tout seul.');
-      else setConn('L’animateur n’est pas joignable pour l’instant. Nouvel essai…');
-      dialTimer = setTimeout(dial, 4000);
-    } else if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(e.type)) {
-      setConn('Réseau instable. Reconnexion…');
-      setTimeout(() => { if (peer.destroyed) connect(); else if (peer.disconnected) peer.reconnect(); else dial(); }, 4000);
-    } else if (e.type === 'browser-incompatible') {
-      msg('Navigateur non compatible', 'Ouvrez le lien dans Chrome, Safari, Firefox ou Edge.');
-    }
+  const t0 = Date.now();
+  relay = openRelay({
+    topics: [roomTopic(code) + '/p/' + pid],
+    onStatus: ok => {
+      relayOk = ok;
+      if (ok) { setConn(''); join(); }
+      else if (!stopped) setConn('Connexion au relais perdue. Reconnexion…');
+    },
+    onMessage: onData
   });
+  // Surveillance : relais injoignable, salle introuvable, animateur silencieux.
+  setInterval(() => {
+    if (stopped) return;
+    const now = Date.now();
+    if (!relayOk) {
+      if (!gotState && now - t0 > 15000) msg('Connexion impossible', 'Le relais ne répond pas sur ce réseau. Essayez en données cellulaires ou sur un autre Wi-Fi. On réessaie tout seul.');
+      return;
+    }
+    if (now - lastPing > 10000) { lastPing = now; send({ t: gotState ? 'ping' : 'join', name }); }
+    if (!gotState && now - joinedAt > 12000) msg('Salle introuvable', 'L’animateur de la salle « ' + code + ' » ne répond pas. Vérifiez le code, et que son écran est bien ouvert. On réessaie tout seul.');
+    else if (gotState && now - lastSeen > 25000) setConn('L’animateur ne répond plus (écran fermé ou en veille ?). On attend son retour…');
+    else if (gotState) setConn('');
+  }, 3000);
   keepAwake();
 }
 
 async function keepAwake() {
   try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* pas grave */ }
 }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && wakeLock?.released !== false) keepAwake(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  if (wakeLock?.released !== false) keepAwake();
+  if (relayOk && gotState) { lastPing = Date.now(); send({ t: 'ping' }); } // rattrape l'état au retour sur l'onglet
+});
 
 function onData(d) {
   lastSeen = Date.now();
   if (!d || typeof d !== 'object') return;
   if (d.t === 'full') { stopped = true; msg('Partie complète', 'Les 30 places sont prises. Attendez la prochaine partie.'); return; }
   if (d.t === 'removed') { stopped = true; store.del('bm.joined.' + code); msg('Vous avez été retiré', 'L’animateur vous a retiré de la partie.'); return; }
+  if (d.t === 'unknown') { if (gotState) { gotState = false; send({ t: 'join', name }); } return; }
   if (d.t === 'closed') { msg('Salle fermée', 'L’animateur a fermé cette salle. Demandez-lui le nouveau code.'); return; }
   if (d.t === 'nope') { $('pFb').textContent = 'Pas encore de bingo valide. Une case cochée n’a peut-être pas encore joué.'; return; }
-  if (d.t === 'state') { last = d; render(); }
+  if (d.t === 'state') { gotState = true; setConn(''); last = d; render(); }
 }
 
 function render() {
@@ -125,7 +120,7 @@ export function initPlayer(rawCode) {
     send({ t: 'mark', marked: [...localMarked] });
   };
   $('bingoBtn').onclick = () => {
-    if (!connected) { toast('Pas de connexion avec l’animateur pour l’instant.'); return; }
+    if (!relayOk) { toast('Pas de connexion avec l’animateur pour l’instant.'); return; }
     $('pFb').textContent = 'BINGO envoyé à l’animateur…';
     send({ t: 'bingo', marked: [...localMarked || []] });
   };
@@ -139,13 +134,6 @@ export function initPlayer(rawCode) {
     connect();
   };
 
-  // Sans nouvelles de l'animateur depuis 25 s : on recompose.
-  setInterval(() => {
-    if (connected && !stopped && Date.now() - lastSeen > 25000) {
-      connected = false; const c = conn; conn = null; try { c?.close(); } catch { }
-      setConn('L’animateur ne répond plus. Reconnexion…'); dial();
-    }
-  }, 5000);
   if (name && store.get('bm.joined.' + code)) connect();
   else { show('pJoin'); $('pName').value = name; }
 }

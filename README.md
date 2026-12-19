@@ -5,7 +5,7 @@ Bingo musical multijoueur, de 5 à 30 joueurs. Chaque joueur reçoit sur son té
 C'est une app web autonome : de simples fichiers, hébergés gratuitement par GitHub Pages, sans serveur.
 
 - **Spotify** : connexion « Authorization Code + PKCE ». Aucun Client Secret n'est utilisé ni stocké.
-- **Synchronisation** : l'écran de l'animateur sert de salle. Les téléphones s'y connectent directement (WebRTC, via le relais public gratuit de PeerJS) avec un code de 5 lettres.
+- **Synchronisation** : l'écran de l'animateur sert de salle. Les téléphones s'y relient avec un code de 5 lettres, par un relais public et gratuit (MQTT par WebSocket sécurisé, `broker.hivemq.com`). Ça passe par les mêmes réseaux qu'un site web ordinaire.
 
 ## Mise en ligne (une seule fois)
 
@@ -40,8 +40,9 @@ C'est une app web autonome : de simples fichiers, hébergés gratuitement par Gi
 
 - Gardez l'onglet de l'animateur ouvert pendant la partie : c'est lui, la salle. S'il se ferme ou se recharge, la partie est gardée, et les téléphones se reconnectent tout seuls.
 - Le bouton **Créer une playlist Spotify** crée une playlist privée avec toutes les chansons de la partie, pratique pour vérifier la liste avant la soirée.
-- Certains réseaux d'entreprise ou d'école bloquent les connexions directes (WebRTC). Sur un réseau Wi-Fi domestique ou en données cellulaires, ça fonctionne normalement.
-- Le relais public de PeerJS est gratuit mais sans garantie. Si un jour il ne répond plus, on peut le remplacer par Firebase sans changer le reste de l'app.
+- Le relais public est gratuit mais sans garantie. S'il ne répond plus, mettez une autre adresse dans `config.js` (par exemple `wss://broker.emqx.io:8084/mqtt`). Ce fichier sert à tout le monde, animateur et joueurs.
+- Le relais utilise le port 8884. Quelques réseaux d'entreprise ou d'école le bloquent : passez alors en données cellulaires.
+- Les messages de la salle passent par un relais public. Le code de salle les sépare des autres salles, mais ils ne sont pas chiffrés de bout en bout. Pas de souci pour un bingo, mais n'y mettez rien de confidentiel.
 - Attribution Spotify : les règles de design de Spotify (<https://developer.spotify.com/documentation/design>) demandent d'afficher le logo Spotify près du contenu Spotify. Téléchargez le logo officiel sur cette page et ajoutez-le près de la mention « Musique fournie par Spotify » dans `index.html`.
 
 ## Fichiers
@@ -53,4 +54,5 @@ C'est une app web autonome : de simples fichiers, hébergés gratuitement par Gi
 | `js/spotify.js` | Connexion PKCE et appels à la Web API (tier Personal) |
 | `js/host.js` | Écran animateur : salle, tirage, vérification des bingos |
 | `js/player.js` | Écran joueur : carte, cases, BINGO |
+| `js/relay.js` | Liaison animateur ↔ téléphones par le relais MQTT |
 | `js/common.js` | Règles du bingo et petits outils |

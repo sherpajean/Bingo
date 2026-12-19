@@ -4,8 +4,11 @@
 // Laissé vide, l'animateur pourra le coller dans l'écran Réglages (gardé dans son navigateur).
 export const SPOTIFY_CLIENT_ID = 'dafac55fbe814808b5f0049e1ad5b228';
 
-// Préfixe des salles sur le relais PeerJS. Changez-le si vous voulez des salles séparées d'autres copies de l'app.
-export const PEER_PREFIX = 'bingo-musical-qc-v1-';
+// Relais public et gratuit (MQTT par WebSocket sécurisé) qui relie l'animateur et les téléphones.
+// Autre relais public possible : 'wss://broker.emqx.io:8084/mqtt'. Animateur et joueurs utilisent tous ce même fichier.
+export const RELAY_URL = 'wss://broker.hivemq.com:8884/mqtt';
+// Préfixe des salles sur le relais. Changez-le pour séparer vos salles d'autres copies de l'app.
+export const ROOM_PREFIX = 'bingo-musical-qc/v2/';
 
 export const MAX_PLAYERS = 30;
 export const MIN_PLAYERS = 5;

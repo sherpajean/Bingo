@@ -1,6 +1,7 @@
-// Écran de l'animateur : il tient la partie et sert de « serveur » aux joueurs via PeerJS.
+// Écran de l'animateur : il tient la partie et sert de « serveur » aux joueurs via un relais public (MQTT).
 import { $, esc, MODES, missing, wins, shuffle, roomCode, store, toast, plural } from './common.js';
-import { PEER_PREFIX, MAX_PLAYERS, MIN_PLAYERS } from '../config.js';
+import { MAX_PLAYERS, MIN_PLAYERS } from '../config.js';
+import { openRelay, roomTopic } from './relay.js';
 import * as sp from './spotify.js';
 
 const KEY = 'bm.host';
@@ -11,8 +12,11 @@ const blank = () => ({
 
 let S = store.get(KEY) || blank();
 let SM = new Map();
-let peer = null, peerOk = false, idTries = 0;
-const conns = new Map(); // connexion -> id du joueur
+let relay = null, relayOk = false, relayDetail = 'start';
+const seen = {}; // id du joueur -> dernière nouvelle (ms)
+const ONLINE_MS = 30000;
+const onlineIds = () => playerIds().filter(id => Date.now() - (seen[id] || 0) < ONLINE_MS);
+const sendTo = (pid, obj) => relay?.send(roomTopic(S.code) + '/p/' + pid, obj);
 let spUser = null, spDevices = [], busy = false, playlistLink = null, notMatched = [];
 
 const save = (() => { let t; return () => { clearTimeout(t); t = setTimeout(() => store.set(KEY, S), 150); }; })();
@@ -55,33 +59,33 @@ const broadcast = (() => {
   return () => {
     clearTimeout(t);
     t = setTimeout(() => {
-      for (const [c, pid] of conns) if (c.open) { try { c.send(stateFor(pid)); } catch { /* connexion fermée */ } }
+      for (const pid of playerIds()) sendTo(pid, stateFor(pid));
     }, 60);
   };
 })();
 
-function onData(c, d) {
-  if (!d || typeof d !== 'object') return;
+function onUp(d) {
+  const pid = String(d.pid || '').slice(0, 40);
+  if (!pid || !/^[a-z0-9]+$/.test(pid)) return;
+  const known = !!S.players[pid];
+  if (known || d.t === 'join') { const wasOff = Date.now() - (seen[pid] || 0) >= ONLINE_MS; seen[pid] = Date.now(); if (wasOff && known) renderPlayers(); }
   if (d.t === 'join') {
-    const pid = String(d.pid || '').slice(0, 40);
-    if (!pid) return;
     const name = String(d.name || '').replace(/\s+/g, ' ').trim().slice(0, 30) || 'Joueur';
-    if (!S.players[pid]) {
-      if (playerIds().length >= MAX_PLAYERS) { try { c.send({ t: 'full' }); } catch { } return; }
+    if (!known) {
+      if (playerIds().length >= MAX_PLAYERS) { sendTo(pid, { t: 'full' }); return; }
       S.players[pid] = { name, cells: null, marked: [], claim: false, round: 0 };
       toast(name + ' a rejoint la partie');
     } else S.players[pid].name = name;
-    for (const [oc, opid] of conns) if (opid === pid && oc !== c) { conns.delete(oc); try { oc.close(); } catch { } }
-    conns.set(c, pid);
     ensureCard(pid);
     save(); render();
-    try { c.send(stateFor(pid)); } catch { }
+    sendTo(pid, stateFor(pid));
     return;
   }
-  const pid = conns.get(c), p = pid && S.players[pid];
-  if (!p) return;
+  const p = S.players[pid];
+  if (!p) { if (d.t === 'ping') sendTo(pid, { t: 'unknown' }); return; }
+  if (d.t === 'ping') { sendTo(pid, stateFor(pid)); return; }
   if ((d.t === 'mark' || d.t === 'bingo') && Array.isArray(d.marked) && p.round === S.round && S.status === 'playing') {
-    p.marked = [...new Set(d.marked.filter(i => Number.isInteger(i) && i >= 0 && i < 25))];
+    p.marked = [...new Set(d.marked.filter(i => Number.isInteger(i) && i >= 0 && i < 25))].slice(0, 25);
     save(); renderPlayers();
   }
   if (d.t === 'bingo') {
@@ -93,35 +97,18 @@ function onData(c, d) {
       save(); render(); broadcast();
     } else {
       p.claim = true; save(); renderPlayers();
-      try { c.send({ t: 'nope' }); } catch { }
+      sendTo(pid, { t: 'nope' });
     }
   }
 }
 
-/* ================= Relais PeerJS ================= */
+/* ================= Relais ================= */
 function openRoom() {
-  if (typeof Peer === 'undefined') { $('hPeer').textContent = 'Le relais n’a pas pu se charger. Vérifiez votre connexion et rechargez la page.'; return; }
-  peerOk = false; renderPeer();
-  peer = new Peer(PEER_PREFIX + S.code, { debug: 1 });
-  peer.on('open', () => { peerOk = true; idTries = 0; renderPeer(); });
-  peer.on('connection', c => {
-    c.on('data', d => onData(c, d));
-    c.on('close', () => { conns.delete(c); renderPeer(); renderPlayers(); });
-    c.on('error', () => { });
-  });
-  peer.on('disconnected', () => { peerOk = false; renderPeer(); setTimeout(() => { if (peer && !peer.destroyed) peer.reconnect(); }, 2000); });
-  peer.on('error', e => {
-    if (e.type === 'unavailable-id') {
-      // Souvent après un rechargement : l'ancienne connexion met un moment à se libérer.
-      peer.destroy();
-      if (++idTries < 25) { $('hPeer').textContent = 'Réouverture de la salle…'; setTimeout(openRoom, 3000); }
-      else $('hPeer').textContent = 'Ce code est déjà utilisé ailleurs. Utilisez « Fermer la salle » pour en créer un nouveau.';
-    } else if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(e.type)) {
-      peerOk = false; renderPeer();
-      setTimeout(() => { if (!peer || peer.destroyed) openRoom(); else peer.reconnect(); }, 4000);
-    } else if (e.type === 'browser-incompatible') {
-      $('hPeer').textContent = 'Ce navigateur ne permet pas d’ouvrir une salle. Essayez Chrome, Edge, Firefox ou Safari récent.';
-    }
+  relayOk = false; relayDetail = 'start'; renderPeer();
+  relay = openRelay({
+    topics: [roomTopic(S.code) + '/up'],
+    onStatus: (ok, detail) => { relayOk = ok; relayDetail = detail; renderPeer(); if (ok) broadcast(); },
+    onMessage: onUp
   });
 }
 
@@ -253,8 +240,10 @@ Mon pays - Gilles Vigneault`;
 /* ================= Affichage ================= */
 function renderPeer() {
   $('hCode').textContent = S.code;
-  const n = conns.size;
-  $('hPeer').textContent = peerOk ? 'Salle ouverte · ' + plural(n, 'téléphone') + ' connecté' + (n > 1 ? 's' : '') : 'Connexion au relais…';
+  const n = onlineIds().length;
+  $('hPeer').textContent = relayOk ? 'Salle ouverte · ' + plural(n, 'joueur') + ' en ligne'
+    : relayDetail === 'load' ? 'Le relais n’a pas pu se charger. Vérifiez la connexion Internet et rechargez la page.'
+    : relayDetail === 'start' ? 'Ouverture de la salle…' : 'Relais injoignable, nouvel essai…';
 }
 
 function renderSpotify() {
@@ -281,7 +270,7 @@ function renderDevices() {
 }
 
 function renderPlayers() {
-  const d = drawnSet(), ids = playerIds(), online = new Set(conns.values());
+  const d = drawnSet(), ids = playerIds(), online = new Set(onlineIds());
   $('hPCount').textContent = 'Joueurs (' + ids.length + '/' + MAX_PLAYERS + ')';
   $('hPWarn').innerHTML = ids.length < MIN_PLAYERS
     ? '<span class="warn">Il faut au moins ' + MIN_PLAYERS + ' joueurs.</span> Affichez le code en grand pour qu’ils rejoignent.'
@@ -382,7 +371,7 @@ function bind() {
     if (k) {
       if (k.dataset.ok !== '1') { k.dataset.ok = '1'; k.textContent = 'Confirmer'; setTimeout(() => { if (k.isConnected) { delete k.dataset.ok; k.textContent = 'Retirer'; } }, 3000); return; }
       const pid = k.dataset.p;
-      for (const [c, id] of conns) if (id === pid) { try { c.send({ t: 'removed' }); } catch { } setTimeout(() => { try { c.close(); } catch { } }, 300); conns.delete(c); }
+      sendTo(pid, { t: 'removed' }); delete seen[pid];
       delete S.players[pid]; S.winners = S.winners.filter(w => w.pid !== pid);
       save(); render(); broadcast();
     }
@@ -454,9 +443,8 @@ function bind() {
   $('hReset').onclick = () => {
     const b = $('hReset');
     if (b.dataset.ok !== '1') { b.dataset.ok = '1'; b.textContent = 'Confirmer : fermer la salle'; setTimeout(() => { delete b.dataset.ok; b.textContent = 'Fermer la salle et tout effacer'; }, 3000); return; }
-    for (const [c] of conns) { try { c.send({ t: 'closed' }); } catch { } }
-    conns.clear();
-    if (peer) peer.destroy();
+    for (const pid of playerIds()) sendTo(pid, { t: 'closed' });
+    const old = relay; setTimeout(() => old?.close(), 800);
     const keep = { songs: S.songs, mode: S.mode, startSec: S.startSec, autoPlay: S.autoPlay, deviceId: S.deviceId };
     S = Object.assign(blank(), keep); songsChanged(); store.set(KEY, S);
     delete b.dataset.ok; b.textContent = 'Fermer la salle et tout effacer';
@@ -489,6 +477,6 @@ export async function initHost({ callback } = {}) {
   openRoom();
   spRefresh();
   window.addEventListener('beforeunload', () => store.set(KEY, S));
-  // Signe de vie : les téléphones se reconnectent s'ils n'entendent plus l'animateur.
-  setInterval(() => { for (const [c] of conns) if (c.open) { try { c.send({ t: 'ping' }); } catch { } } }, 8000);
+  // Met à jour « en ligne / hors ligne » (les téléphones donnent signe de vie toutes les 10 s).
+  setInterval(() => { renderPeer(); renderPlayers(); }, 10000);
 }
