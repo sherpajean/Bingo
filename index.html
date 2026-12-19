@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bingo musical</title>
+<meta name="description" content="Bingo musical multijoueur : cartes 5 × 5 de chansons, tirage au hasard et lecture sur Spotify.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Rubik:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <a href="./" class="brand"><h1>Bingo musical</h1></a>
+    <div id="topInfo"></div>
+  </div>
+</header>
+
+<!-- ============ ACCUEIL ============ -->
+<main id="vHome" class="wrap home" hidden>
+  <section class="hero">
+    <h2>Reconnaissez la chanson, cochez la case, criez BINGO.</h2>
+    <p>De 5 à 30 joueurs, chacun avec sa carte de 25 chansons sur son téléphone. L’animateur tire les chansons au hasard et les fait jouer sur Spotify.</p>
+  </section>
+  <div class="choices">
+    <form class="choice" id="homeJoin">
+      <h3>Je joue</h3>
+      <label for="homeCode">Code de la salle</label>
+      <input id="homeCode" maxlength="5" autocomplete="off" autocapitalize="characters" placeholder="Ex. : K7MPQ" required>
+      <button class="pri">Rejoindre</button>
+    </form>
+    <div class="choice">
+      <h3>J’anime</h3>
+      <p>Ouvrez une salle, connectez Spotify et choisissez vos chansons.</p>
+      <a class="btn pri" href="#animer" id="homeHost">Ouvrir une salle</a>
+      <p id="homeResume" class="small" hidden>Une partie est déjà ouverte dans ce navigateur : elle reprendra où vous étiez.</p>
+    </div>
+  </div>
+</main>
+
+<!-- ============ JOUEUR ============ -->
+<main id="vPlay" class="wrap play" hidden>
+  <section id="pJoin" class="narrow" hidden>
+    <h2>Prenez votre carte</h2>
+    <p>Salle <b id="pJoinCode"></b>. Entrez le nom que les autres verront.</p>
+    <form id="pJoinForm" class="row">
+      <input id="pName" maxlength="30" placeholder="Votre nom" autocomplete="nickname" required>
+      <button class="pri">Recevoir ma carte</button>
+    </form>
+  </section>
+
+  <section id="pMsg" class="narrow msg" hidden><h2 id="pMsgT"></h2><p id="pMsgP"></p></section>
+
+  <section id="pCard" hidden>
+    <div class="pbar"><h2 id="pMe"></h2><span id="pInfo" class="small"></span></div>
+    <div id="pBanner" class="banner" hidden></div>
+    <div class="letters" aria-hidden="true"><span>B</span><span>I</span><span>N</span><span>G</span><span>O</span></div>
+    <div id="grid" class="grid"></div>
+    <button id="bingoBtn" class="bingo">BINGO!</button>
+    <p id="pFb" class="fb" role="status"></p>
+    <p class="small">Touchez une case quand vous reconnaissez la chanson qui joue. Seules les chansons vraiment jouées comptent : l’animateur vérifie chaque bingo.</p>
+  </section>
+  <p id="pConn" class="conn small" role="status"></p>
+</main>
+
+<!-- ============ ANIMATEUR ============ -->
+<main id="vHost" class="wrap host" hidden>
+  <div class="hgrid">
+    <div>
+      <section class="panel room">
+        <div>
+          <div class="small light">Code de la salle</div>
+          <div class="code" id="hCode">·····</div>
+          <div class="small light" id="hPeer">Ouverture de la salle…</div>
+        </div>
+        <div class="row">
+          <button id="hShowCode" class="ghost">Afficher en grand</button>
+          <button id="hCopy" class="ghost">Copier le lien</button>
+        </div>
+      </section>
+
+      <section class="panel now">
+        <div class="lbl" id="nowLbl">Aucune chanson tirée</div>
+        <h2 id="nowT">Prêt à jouer</h2>
+        <div class="art" id="nowA">Démarrez la partie, puis tirez la première chanson.</div>
+        <div class="row">
+          <button class="pri" id="drawBtn">Tirer une chanson</button>
+          <button class="ghost" id="replayBtn">▶ Rejouer</button>
+          <button class="ghost" id="pauseBtn">⏸ Pause</button>
+          <button class="ghost" id="undoBtn">Annuler le tirage</button>
+          <a class="btn ghost" id="nowOpen" target="_blank" rel="noopener" hidden>Ouvrir dans Spotify</a>
+        </div>
+        <div class="row opts">
+          <label class="small light" for="devSel">Appareil</label>
+          <select id="devSel"><option value="">Appareil actif</option></select>
+          <button class="ghost sm" id="devRefresh">Actualiser</button>
+          <label class="small light" for="startSel">Début</label>
+          <select id="startSel"><option value="0">Au début</option><option value="15">à 15 s</option><option value="30">à 30 s</option><option value="45">à 45 s</option><option value="60">à 1 min</option></select>
+          <label class="small light chk"><input type="checkbox" id="autoPlay" checked> Jouer dès le tirage</label>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="row between"><h3>Partie</h3><button class="pri" id="startBtn">Démarrer la partie</button></div>
+        <p id="flowHelp" class="small"></p>
+        <div id="hWinners"></div>
+        <h3 class="mt">Chansons jouées</h3>
+        <ol class="list" id="hHist"></ol>
+      </section>
+    </div>
+
+    <div>
+      <section class="panel">
+        <h3 id="hPCount">Joueurs</h3>
+        <p id="hPWarn" class="small"></p>
+        <table class="stack"><thead><tr><th>Joueur</th><th>Cochées</th><th>Valides</th><th>Statut</th><th></th></tr></thead><tbody id="hPlayers"></tbody></table>
+      </section>
+
+      <section class="panel">
+        <h3>Spotify</h3>
+        <div id="spCid" class="field" hidden>
+          <label for="cidInput" class="small">Client ID de votre app Spotify</label>
+          <div class="row"><input id="cidInput" maxlength="32" spellcheck="false" autocomplete="off" placeholder="32 caractères"><button id="cidSave">Enregistrer</button></div>
+          <p class="small">Redirect URI à ajouter dans votre app Spotify : <code id="redirUri"></code></p>
+        </div>
+        <div class="row between"><span id="spStatus" class="small">Non connecté</span><button id="spLogin" class="pri">Connecter Spotify</button></div>
+        <p class="small attrib">Musique fournie par Spotify.</p>
+      </section>
+
+      <section class="panel">
+        <h3>Chansons</h3>
+        <p id="songCount" class="small"></p>
+        <details class="imp" open>
+          <summary>Importer une de mes playlists Spotify</summary>
+          <div class="row"><select id="plSel"><option value="">Choisir une playlist…</option></select><button id="plLoad" class="ghost sm">Charger mes playlists</button></div>
+          <div class="row"><input id="plUrl" placeholder="…ou collez le lien d’une playlist" spellcheck="false"><button id="plImport" class="pri">Importer</button></div>
+        </details>
+        <details class="imp">
+          <summary>Taper une liste (Titre - Artiste)</summary>
+          <textarea id="txtSongs" spellcheck="false" placeholder="Dancing Queen - ABBA&#10;Le Petit Roi - Jean-Pierre Ferland"></textarea>
+          <div class="row"><button id="txtFind" class="pri">Trouver sur Spotify et ajouter</button><button id="txtSample" class="ghost sm">Exemple</button></div>
+        </details>
+        <div class="row between mt"><span class="small">Pour gagner</span><div class="seg" id="segMode"><button data-v="line">Une ligne</button><button data-v="corners">Les 4 coins</button><button data-v="full">Carte pleine</button></div></div>
+        <ul class="list songs" id="hSongs"></ul>
+        <div class="row mt"><button id="mkPlaylist" class="ghost sm">Créer une playlist Spotify de ces chansons</button><button id="clrSongs" class="ghost sm">Vider la liste</button></div>
+      </section>
+
+      <section class="panel">
+        <h3>Salle</h3>
+        <p class="small">Fermer cet onglet met la partie en pause : les joueurs se reconnectent tout seuls quand vous le rouvrez.</p>
+        <button id="hReset" class="ghost sm">Fermer la salle et tout effacer</button>
+      </section>
+    </div>
+  </div>
+</main>
+
+<div id="bigCode" class="overlay" hidden>
+  <div class="ov-in">
+    <p>Allez sur</p>
+    <div class="ov-url" id="ovUrl"></div>
+    <p>ou scannez, puis entrez le code</p>
+    <div id="qr"></div>
+    <div class="code xl" id="ovCode"></div>
+    <button class="pri" id="ovClose">Fermer</button>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status" hidden></div>
+
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
