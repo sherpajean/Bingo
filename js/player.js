@@ -1,9 +1,9 @@
 // Écran du joueur : se connecte à la salle de l'animateur et affiche sa carte.
 import { $, esc, MODES, randomId, store, toast } from './common.js';
-import { openRelay, roomTopic } from './relay.js';
+import { openRelay, roomTopic, LOBBY } from './relay.js';
 
 let code = '', pid = '', name = '';
-let relay = null, relayOk = false, stopped = false, gotState = false, joinedAt = 0, lastPing = 0;
+let relay = null, relayOk = false, relayOkSince = 0, lobby = null, stopped = false, gotState = false, joinedAt = 0, lastPing = 0;
 let lastSeen = 0, last = null, gridKey = '', localMarked = null, markRound = null, wakeLock = null;
 
 function show(part) { for (const id of ['pJoin', 'pMsg', 'pCard']) $(id).hidden = id !== part; }
@@ -17,18 +17,26 @@ function join() {
   if (localMarked && last && last.status === 'playing') send({ t: 'mark', marked: [...localMarked] });
 }
 
+// Retour à l'accueil des joueurs, qui attend la prochaine salle ou un code.
+function leave(why) {
+  stopped = true;
+  relay?.close();
+  location.replace('./?' + why + '=' + encodeURIComponent(code));
+}
+
 function connect() {
   if (typeof mqtt === 'undefined') { msg('Connexion impossible', 'Le relais n’a pas pu se charger. Vérifiez votre connexion Internet et rechargez la page.'); return; }
   if (!last) msg('Connexion…', 'On rejoint la salle ' + code + '.');
   const t0 = Date.now();
   relay = openRelay({
-    topics: [roomTopic(code) + '/p/' + pid],
+    topics: [roomTopic(code) + '/p/' + pid, LOBBY],
     onStatus: ok => {
+      if (ok && !relayOk) relayOkSince = Date.now();
       relayOk = ok;
       if (ok) { setConn(''); join(); }
       else if (!stopped) setConn('Connexion au relais perdue. Reconnexion…');
     },
-    onMessage: onData
+    onMessage: (d, topic) => { if (topic === LOBBY) { lobby = d; return; } onData(d); }
   });
   // Surveillance : relais injoignable, salle introuvable, animateur silencieux.
   setInterval(() => {
@@ -39,8 +47,11 @@ function connect() {
       return;
     }
     if (now - lastPing > 10000) { lastPing = now; send({ t: gotState ? 'ping' : 'join', name }); }
-    if (!gotState && now - joinedAt > 12000) msg('Salle introuvable', 'L’animateur de la salle « ' + code + ' » ne répond pas. Vérifiez le code, et que son écran est bien ouvert. On réessaie tout seul.');
-    else if (gotState && now - lastSeen > 25000) setConn('L’animateur ne répond plus (écran fermé ou en veille ?). On attend son retour…');
+    const silent = gotState ? now - lastSeen > 25000 : now - joinedAt > 12000;
+    const hostHere = lobby && lobby.open && lobby.code === code; // l'accueil dit que cette salle est ouverte
+    if (silent && !hostHere && now - relayOkSince > 4000) { leave('absente'); return; }
+    if (!gotState && silent) msg('L’animateur ne répond pas', 'La salle « ' + code + ' » est annoncée ouverte, mais son écran ne répond pas encore. On attend…');
+    else if (gotState && silent) setConn('L’animateur ne répond plus (écran fermé ou en veille ?). On attend son retour…');
     else if (gotState) setConn('');
   }, 3000);
   keepAwake();
@@ -59,9 +70,9 @@ function onData(d) {
   lastSeen = Date.now();
   if (!d || typeof d !== 'object') return;
   if (d.t === 'full') { stopped = true; msg('Partie complète', 'Les 30 places sont prises. Attendez la prochaine partie.'); return; }
-  if (d.t === 'removed') { stopped = true; store.del('bm.joined.' + code); msg('Vous avez été retiré', 'L’animateur vous a retiré de la partie.'); return; }
+  if (d.t === 'removed') { store.del('bm.joined.' + code); leave('retire'); return; }
   if (d.t === 'unknown') { if (gotState) { gotState = false; send({ t: 'join', name }); } return; }
-  if (d.t === 'closed') { msg('Salle fermée', 'L’animateur a fermé cette salle. Demandez-lui le nouveau code.'); return; }
+  if (d.t === 'closed') { leave('fermee'); return; }
   if (d.t === 'nope') { $('pFb').textContent = 'Pas encore de bingo valide. Une case cochée n’a peut-être pas encore joué.'; return; }
   if (d.t === 'state') { gotState = true; setConn(''); last = d; render(); }
 }
@@ -134,6 +145,7 @@ export function initPlayer(rawCode) {
     connect();
   };
 
-  if (name && store.get('bm.joined.' + code)) connect();
+  // Nom déjà connu (partie précédente, ou arrivé de l'accueil) : on entre directement.
+  if (name) connect();
   else { show('pJoin'); $('pName').value = name; }
 }

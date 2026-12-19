@@ -10,5 +10,9 @@ export const RELAY_URL = 'wss://broker.hivemq.com:8884/mqtt';
 // Préfixe des salles sur le relais. Changez-le pour séparer vos salles d'autres copies de l'app.
 export const ROOM_PREFIX = 'bingo-musical-qc/v2/';
 
+// Mot de passe de l'espace animateur (animer.html). Ne mettez JAMAIS le mot de passe lui-même ici :
+// ouvrez animer.html, choisissez un mot de passe, et collez la ligne générée à la place de celle-ci.
+export const HOST_PASSWORD = null;
+
 export const MAX_PLAYERS = 30;
 export const MIN_PLAYERS = 5;

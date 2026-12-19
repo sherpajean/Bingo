@@ -16,7 +16,8 @@ export class SpotifyError extends Error {
   constructor(msg, extra = {}) { super(msg); Object.assign(this, extra); }
 }
 
-export const redirectUri = () => location.origin + location.pathname;
+// Toujours l'adresse du dossier du site (ex. https://nom.github.io/Bingo/) : la page joueurs renvoie ensuite vers animer.html.
+export const redirectUri = () => location.origin + location.pathname.replace(/[^/]*$/, '');
 export const clientId = () => SPOTIFY_CLIENT_ID || store.get(K.cid, '') || '';
 export const clientIdFromConfig = () => !!SPOTIFY_CLIENT_ID;
 export const setClientId = v => store.set(K.cid, String(v).trim());
@@ -43,7 +44,7 @@ export async function login() {
 export async function handleCallback() {
   const q = new URLSearchParams(location.search);
   if (!q.has('code') && !q.has('error')) return false;
-  history.replaceState(null, '', redirectUri() + '#animer');
+  history.replaceState(null, '', redirectUri() + 'animer.html');
   const expected = store.get(K.state);
   store.del(K.state);
   if (q.get('error')) {

@@ -1,7 +1,7 @@
 // Écran de l'animateur : il tient la partie et sert de « serveur » aux joueurs via un relais public (MQTT).
 import { $, esc, MODES, missing, wins, shuffle, roomCode, store, toast, plural } from './common.js';
 import { MAX_PLAYERS, MIN_PLAYERS } from '../config.js';
-import { openRelay, roomTopic } from './relay.js';
+import { openRelay, roomTopic, LOBBY } from './relay.js';
 import * as sp from './spotify.js';
 
 const KEY = 'bm.host';
@@ -24,7 +24,8 @@ const songsChanged = () => { SM = new Map(S.songs.map(s => [s.id, s])); };
 const drawnSet = () => new Set(S.drawn);
 const searchUrl = s => 'https://open.spotify.com/search/' + encodeURIComponent((s.t + ' ' + (s.a || '')).trim());
 const openUrl = s => s.url || searchUrl(s);
-const joinUrl = () => location.origin + location.pathname + '?salle=' + S.code;
+const siteDir = () => location.origin + location.pathname.replace(/[^/]*$/, '');
+const joinUrl = () => siteDir() + '?salle=' + S.code;
 const hashStr = s => { let h = 7; for (const c of s) h = (h * 31 + c.codePointAt(0)) | 0; return 'x' + (h >>> 0).toString(36); };
 
 /* ================= Joueurs et cartes ================= */
@@ -105,9 +106,15 @@ function onUp(d) {
 /* ================= Relais ================= */
 function openRoom() {
   relayOk = false; relayDetail = 'start'; renderPeer();
+  const code = S.code;
   relay = openRelay({
-    topics: [roomTopic(S.code) + '/up'],
-    onStatus: (ok, detail) => { relayOk = ok; relayDetail = detail; renderPeer(); if (ok) broadcast(); },
+    topics: [roomTopic(code) + '/up'],
+    // Si cet écran disparaît sans prévenir, l'accueil des joueurs apprend que la salle ne répond plus.
+    will: { topic: LOBBY, obj: { open: false, code } },
+    onStatus: (ok, detail) => {
+      relayOk = ok; relayDetail = detail; renderPeer();
+      if (ok) { relay.send(LOBBY, { open: true, code, at: Date.now() }, true); broadcast(); }
+    },
     onMessage: onUp
   });
 }
@@ -444,18 +451,19 @@ function bind() {
     const b = $('hReset');
     if (b.dataset.ok !== '1') { b.dataset.ok = '1'; b.textContent = 'Confirmer : fermer la salle'; setTimeout(() => { delete b.dataset.ok; b.textContent = 'Fermer la salle et tout effacer'; }, 3000); return; }
     for (const pid of playerIds()) sendTo(pid, { t: 'closed' });
-    const old = relay; setTimeout(() => old?.close(), 800);
+    relay?.send(LOBBY, { open: false, closed: S.code, at: Date.now() }, true);
+    const old = relay; setTimeout(() => old?.close(), 1500);
     const keep = { songs: S.songs, mode: S.mode, startSec: S.startSec, autoPlay: S.autoPlay, deviceId: S.deviceId };
     S = Object.assign(blank(), keep); songsChanged(); store.set(KEY, S);
     delete b.dataset.ok; b.textContent = 'Fermer la salle et tout effacer';
-    render(); openRoom();
-    toast('Nouvelle salle ouverte. Vos chansons sont gardées.');
+    render(); setTimeout(openRoom, 1800);
+    toast('Salle fermée. Une nouvelle salle s’ouvre : les joueurs en attente y seront conduits.');
   };
 
   $('hCopy').onclick = async () => { try { await navigator.clipboard.writeText(joinUrl()); toast('Lien copié : ' + joinUrl()); } catch { toast(joinUrl(), 8000); } };
   let qrFor = '';
   $('hShowCode').onclick = () => {
-    $('ovUrl').textContent = location.host + location.pathname;
+    $('ovUrl').textContent = siteDir().replace(/^https?:\/\//, '');
     $('ovCode').textContent = S.code;
     if (qrFor !== S.code && typeof QRCode !== 'undefined') { $('qr').innerHTML = ''; new QRCode($('qr'), { text: joinUrl(), width: 600, height: 600, correctLevel: QRCode.CorrectLevel.M }); qrFor = S.code; }
     $('bigCode').hidden = false;
@@ -465,7 +473,6 @@ function bind() {
 }
 
 export async function initHost({ callback } = {}) {
-  document.title = 'Animer · Bingo musical';
   $('vHost').hidden = false;
   songsChanged();
   bind();
